@@ -1,0 +1,60 @@
+import sys
+import csv
+
+def read_csv(filepath):
+    data = []
+    try:
+        with open(filepath, 'r') as file:
+            reader = csv.reader(file, delimiter=';')
+            for row in reader:
+                if len(row) == 2:
+                    data.append((float(row[0]), float(row[1])))
+    except Exception as e:
+        print(f"Erreur : {e}", file=sys.stderr)
+        sys.exit(84)
+    return data
+
+def compute_derivative(data):
+    derivatives = []
+    for i in range(1, len(data) - 1):
+        v_prev, ph_prev = data[i - 1]
+        v_curr, ph_curr = data[i]
+        v_next, ph_next = data[i + 1]
+
+        forward_rate = (ph_next - ph_curr) / (v_next - v_curr)
+        backward_rate = (ph_curr - ph_prev) / (v_curr - v_prev)
+
+        weight_forward = (v_curr - v_prev) / (v_next - v_prev)
+        weight_backward = (v_next - v_curr) / (v_next - v_prev)
+
+        derivative = (weight_forward * forward_rate) + (weight_backward * backward_rate)
+        
+        derivatives.append((v_curr, derivative))
+        
+    return derivatives
+
+def main():
+    if len(sys.argv) != 2:
+        print("USAGE: ./109titration file", file=sys.stderr)
+        sys.exit(84)
+        
+    data = read_csv(sys.argv[1])
+    if len(data) < 3:
+        sys.exit(84)
+
+    print("Derivative:")
+    derivatives = compute_derivative(data)
+    
+    max_deriv = -1
+    equiv_vol = 0
+    
+    for vol, deriv in derivatives:
+        print(f"{vol:.1f} mL -> {deriv:.2f}")
+        if deriv > max_deriv:
+            max_deriv = deriv
+            equiv_vol = vol
+
+    print(f"\nEquivalence point at {equiv_vol:.1f} ml")
+
+if __name__ == "__main__":
+    main()
