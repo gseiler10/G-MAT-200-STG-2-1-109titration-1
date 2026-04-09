@@ -1,60 +1,84 @@
+#!/usr/bin/env python3
+
 import sys
-import csv
 
-def read_csv(filepath):
-    data = []
+def parse_file(filename):
+    points = []
     try:
-        with open(filepath, 'r') as file:
-            reader = csv.reader(file, delimiter=';')
-            for row in reader:
-                if len(row) == 2:
-                    data.append((float(row[0]), float(row[1])))
-    except Exception as e:
-        print(f"Erreur : {e}", file=sys.stderr)
+        with open(filename, 'r') as f:
+            for line in f:
+                if not line.strip(): continue
+                parts = line.strip().split(';')
+                points.append((float(parts[0]), float(parts[1])))
+        if len(points) < 5: sys.exit(84)
+        return points
+    except Exception:
         sys.exit(84)
-    return data
 
-def compute_derivative(data):
-    derivatives = []
-    for i in range(1, len(data) - 1):
-        v_prev, ph_prev = data[i - 1]
-        v_curr, ph_curr = data[i]
-        v_next, ph_next = data[i + 1]
+def get_der(p_b, p_c, p_a):
+    """Calcule la dérivée première pondérée selon la formule du sujet."""
+    h_b, h_a = p_c[0] - p_b[0], p_a[0] - p_c[0]
+    r_b, r_a = (p_c[1] - p_b[1]) / h_b, (p_a[1] - p_c[1]) / h_a
+    return (r_b * h_a + r_a * h_b) / (h_b + h_a)
 
-        forward_rate = (ph_next - ph_curr) / (v_next - v_curr)
-        backward_rate = (ph_curr - ph_prev) / (v_curr - v_prev)
+def compute_all_ders(points):
+    res = []
+    for i in range(1, len(points) - 1):
+        val = get_der(points[i-1], points[i], points[i+1])
+        res.append((points[i][0], val))
+    return res
 
-        weight_forward = (v_curr - v_prev) / (v_next - v_prev)
-        weight_backward = (v_next - v_curr) / (v_next - v_prev)
+def lagrange(pts, x):
+    """Interpolation de Lagrange sur 4 points."""
+    res = 0.0
+    for i in range(4):
+        li = 1.0
+        for j in range(4):
+            if i != j:
+                li *= (x - pts[j][0]) / (pts[i][0] - pts[j][0])
+        res += pts[i][1] * li
+    return res
 
-        derivative = (weight_forward * forward_rate) + (weight_backward * backward_rate)
-        
-        derivatives.append((v_curr, derivative))
-        
-    return derivatives
+def get_sec_der(data, x):
+    """Estime la dérivée seconde à x en utilisant Lagrange et un h de 0.1."""
+    idx = 0
+    while idx < len(data) and data[idx][0] < x: idx += 1
+    start = max(0, min(idx - 2, len(data) - 4))
+    points_around = data[start : start + 4]
+    
+    f_prev = lagrange(points_around, x - 0.1)
+    f_curr = lagrange(points_around, x)
+    f_next = lagrange(points_around, x + 0.1)
+    return (f_next - 2 * f_curr + f_prev) / 0.01
 
 def main():
-    if len(sys.argv) != 2:
-        print("USAGE: ./109titration file", file=sys.stderr)
-        sys.exit(84)
-        
-    data = read_csv(sys.argv[1])
-    if len(data) < 3:
-        sys.exit(84)
-
+    if len(sys.argv) != 2 or sys.argv[1] == "-h":
+        print("USAGE\n\t./109titration file\n\nDESCRIPTION\n\tfile\tcsv file containing \"vol;ph\" lines")
+        sys.exit(0 if len(sys.argv) == 2 else 84)
+    
+    pts = parse_file(sys.argv[1])
+    ders = compute_all_ders(pts)
     print("Derivative:")
-    derivatives = compute_derivative(data)
+    for v, d in ders: print(f"{v:.1f} ml -> {d:.2f}")
     
-    max_deriv = -1
-    equiv_vol = 0
+    v_eq = max(ders, key=lambda x: x[1])[0]
+    print(f"\nEquivalence point at {v_eq:.1f} ml\n\nSecond derivative:")
     
-    for vol, deriv in derivatives:
-        print(f"{vol:.1f} mL -> {deriv:.2f}")
-        if deriv > max_deriv:
-            max_deriv = deriv
-            equiv_vol = vol
-
-    print(f"\nEquivalence point at {equiv_vol:.1f} ml")
+    sec_ders = compute_all_ders(ders)
+    for v, sd in sec_ders: print(f"{v:.1f} ml -> {sd:.2f}")
+    
+    print("\nSecond derivative estimated:")
+    idx_eq = next(i for i, v in enumerate(ders) if v[0] == v_eq)
+    v_cur, v_end = ders[idx_eq-1][0], ders[idx_eq+1][0]
+    best_v, min_sd = v_cur, float('inf')
+    
+    while v_cur <= v_end + 0.0001:
+        sd = get_sec_der(pts, v_cur)
+        print(f"{v_cur:.1f} ml -> {sd:.2f}")
+        if abs(sd) < min_sd:
+            min_sd, best_v = abs(sd), v_cur
+        v_cur += 0.1
+    print(f"\nEquivalence point at {best_v:.1f} ml")
 
 if __name__ == "__main__":
     main()
