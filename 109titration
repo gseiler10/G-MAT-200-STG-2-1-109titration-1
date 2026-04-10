@@ -1,84 +1,115 @@
 #!/usr/bin/env python3
-
 import sys
 
-def parse_file(filename):
-    points = []
+def print_help():
+    print("USAGE\n\t./109titration file\n\nDESCRIPTION\n\tfile\tcsv file containing \"vol;ph\" lines")
+    sys.exit(0)
+
+def parse_csv_data(filepath):
+    parsed_data = []
     try:
-        with open(filename, 'r') as f:
-            for line in f:
-                if not line.strip(): continue
-                parts = line.strip().split(';')
-                points.append((float(parts[0]), float(parts[1])))
-        if len(points) < 5: sys.exit(84)
-        return points
+        with open(filepath, 'r') as f:
+            lines = f.readlines()
+            for line in lines:
+                if not line.strip():
+                    continue
+                vol, ph = line.strip().split(';')
+                parsed_data.append([float(vol), float(ph)])
     except Exception:
         sys.exit(84)
+        
+    if len(parsed_data) < 5:
+        sys.exit(84)
+        
+    return parsed_data
 
-def get_der(p_b, p_c, p_a):
-    """Calcule la dérivée première pondérée selon la formule du sujet."""
-    h_b, h_a = p_c[0] - p_b[0], p_a[0] - p_c[0]
-    r_b, r_a = (p_c[1] - p_b[1]) / h_b, (p_a[1] - p_c[1]) / h_a
-    return (r_b * h_a + r_a * h_b) / (h_b + h_a)
+def calculate_derivative(data_points):
+    derivatives = []
+    for i in range(1, len(data_points) - 1):
+        v_prev, ph_prev = data_points[i-1]
+        v_curr, ph_curr = data_points[i]
+        v_next, ph_next = data_points[i+1]
+        
+        # Taux d'accroissement à gauche et à droite
+        left_rate = (ph_curr - ph_prev) / (v_curr - v_prev)
+        right_rate = (ph_next - ph_curr) / (v_next - v_curr)
 
-def compute_all_ders(points):
-    res = []
-    for i in range(1, len(points) - 1):
-        val = get_der(points[i-1], points[i], points[i+1])
-        res.append((points[i][0], val))
-    return res
+        weight_left = v_next - v_curr
+        weight_right = v_curr - v_prev
+        total_width = v_next - v_prev
+        
+        deriv_value = (left_rate * weight_left + right_rate * weight_right) / total_width
+        derivatives.append([v_curr, deriv_value])
+        
+    return derivatives
 
-def lagrange(pts, x):
-    """Interpolation de Lagrange sur 4 points."""
-    res = 0.0
-    for i in range(4):
-        li = 1.0
-        for j in range(4):
-            if i != j:
-                li *= (x - pts[j][0]) / (pts[i][0] - pts[j][0])
-        res += pts[i][1] * li
-    return res
-
-def get_sec_der(data, x):
-    """Estime la dérivée seconde à x en utilisant Lagrange et un h de 0.1."""
-    idx = 0
-    while idx < len(data) and data[idx][0] < x: idx += 1
-    start = max(0, min(idx - 2, len(data) - 4))
-    points_around = data[start : start + 4]
-    
-    f_prev = lagrange(points_around, x - 0.1)
-    f_curr = lagrange(points_around, x)
-    f_next = lagrange(points_around, x + 0.1)
-    return (f_next - 2 * f_curr + f_prev) / 0.01
+def do_linear_interpolation(x, pt_A, pt_B):
+    x_a, y_a = pt_A
+    x_b, y_b = pt_B
+    return y_a + ((x - x_a) * (y_b - y_a)) / (x_b - x_a)
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] == "-h":
-        print("USAGE\n\t./109titration file\n\nDESCRIPTION\n\tfile\tcsv file containing \"vol;ph\" lines")
-        sys.exit(0 if len(sys.argv) == 2 else 84)
-    
-    pts = parse_file(sys.argv[1])
-    ders = compute_all_ders(pts)
+    if len(sys.argv) != 2:
+        sys.exit(84)
+    if sys.argv[1] == "-h":
+        print_help()
+
+    data = parse_csv_data(sys.argv[1])
+
     print("Derivative:")
-    for v, d in ders: print(f"{v:.1f} ml -> {d:.2f}")
+    first_deriv = calculate_derivative(data)
     
-    v_eq = max(ders, key=lambda x: x[1])[0]
-    print(f"\nEquivalence point at {v_eq:.1f} ml\n\nSecond derivative:")
+    max_deriv = -1.0
+    eq_volume = 0.0
     
-    sec_ders = compute_all_ders(ders)
-    for v, sd in sec_ders: print(f"{v:.1f} ml -> {sd:.2f}")
-    
+    for vol, val in first_deriv:
+        print(f"{vol:.1f} ml -> {val:.2f}")
+        if val > max_deriv:
+            max_deriv = val
+            eq_volume = vol
+
+    print(f"\nEquivalence point at {eq_volume:.1f} ml")
+
+    print("\nSecond derivative:")
+    second_deriv = calculate_derivative(first_deriv)
+    for vol, val in second_deriv:
+        print(f"{vol:.1f} ml -> {val:.2f}")
+
     print("\nSecond derivative estimated:")
-    idx_eq = next(i for i, v in enumerate(ders) if v[0] == v_eq)
-    v_cur, v_end = ders[idx_eq-1][0], ders[idx_eq+1][0]
-    best_v, min_sd = v_cur, float('inf')
     
-    while v_cur <= v_end + 0.0001:
-        sd = get_sec_der(pts, v_cur)
-        print(f"{v_cur:.1f} ml -> {sd:.2f}")
-        if abs(sd) < min_sd:
-            min_sd, best_v = abs(sd), v_cur
-        v_cur += 0.1
-    print(f"\nEquivalence point at {best_v:.1f} ml")
+    target_idx = -1
+    for i, item in enumerate(second_deriv):
+        if item[0] == eq_volume:
+            target_idx = i
+            break
+            
+    if target_idx <= 0 or target_idx >= len(second_deriv) - 1:
+        sys.exit(84)
+
+    start_vol = second_deriv[target_idx - 1][0]
+    end_vol = second_deriv[target_idx + 1][0]
+    
+    best_vol = 0.0
+    min_dist_to_zero = float('inf')
+    
+    current_vol = start_vol
+    
+    while current_vol <= end_vol + 0.0001:
+        if current_vol <= second_deriv[target_idx][0]:
+            p1, p2 = second_deriv[target_idx - 1], second_deriv[target_idx]
+        else:
+            p1, p2 = second_deriv[target_idx], second_deriv[target_idx + 1]
+            
+        estimated_val = do_linear_interpolation(current_vol, p1, p2)
+        print(f"{current_vol:.1f} ml -> {estimated_val:.2f}")
+        
+        if abs(estimated_val) < min_dist_to_zero:
+            min_dist_to_zero = abs(estimated_val)
+            best_vol = current_vol
+            
+        current_vol += 0.1
+
+    print(f"\nEquivalence point at {best_vol:.1f} ml")
 
 if __name__ == "__main__":
     main()
